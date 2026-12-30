@@ -1,7 +1,9 @@
 import hashlib
+import logging
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import FileResponse
@@ -18,6 +20,26 @@ from .models import (
 )
 from .supabase_client import supabase_db
 from .translator import translator
+
+logger = logging.getLogger("keyla.api")
+
+# Cache LRU liviana en memoria (max 400 frases -> <1 MB RAM) para respuestas en <1ms
+_MEMORY_CACHE: "OrderedDict[str, Tuple[str, List[WordPair]]]" = OrderedDict()
+_MEMORY_CACHE_MAX = 400
+
+
+def _mem_cache_get(key: str):
+    val = _MEMORY_CACHE.get(key)
+    if val is not None:
+        _MEMORY_CACHE.move_to_end(key)
+    return val
+
+
+def _mem_cache_set(key: str, translated: str, words: List[WordPair]) -> None:
+    _MEMORY_CACHE[key] = (translated, words)
+    _MEMORY_CACHE.move_to_end(key)
+    while len(_MEMORY_CACHE) > _MEMORY_CACHE_MAX:
+        _MEMORY_CACHE.popitem(last=False)
 
 
 @asynccontextmanager
@@ -85,9 +107,22 @@ async def translate_text(req: TranslateRequest):
         tgt_lang = tgt_lang or current_settings.target_lang
 
     cache_key = _make_cache_key(clean_text, src_lang, tgt_lang)
+
+    mem_hit = _mem_cache_get(cache_key)
+    if mem_hit is not None:
+        return TranslateResponse(
+            source_text=clean_text,
+            translated_text=mem_hit[0],
+            source_lang=src_lang,
+            target_lang=tgt_lang,
+            words=mem_hit[1],
+            cached=True,
+        )
+
     cached = await supabase_db.get_cached_translation(cache_key)
     if cached:
         words = [WordPair(**w) for w in cached.get("words", []) if isinstance(w, dict)]
+        _mem_cache_set(cache_key, cached["translated_text"], words)
         return TranslateResponse(
             source_text=clean_text,
             translated_text=cached["translated_text"],
@@ -100,8 +135,10 @@ async def translate_text(req: TranslateRequest):
     try:
         translated_text, words = await translator.translate(clean_text, src_lang, tgt_lang)
     except Exception as exc:
+        logger.exception("Error traduciendo '%s': %s", clean_text[:60], exc)
         raise HTTPException(status_code=502, detail=f"Error traduciendo: {exc}") from exc
 
+    _mem_cache_set(cache_key, translated_text, words)
     await supabase_db.save_cached_translation(
         cache_key=cache_key,
         source_text=clean_text,
