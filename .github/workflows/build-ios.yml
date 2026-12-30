@@ -56,6 +56,13 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             clean build
 
+      - name: Verify NSExtension in compiled keyboard Info.plist
+        working-directory: ios
+        run: |
+          PLIST="build/Build/Products/Release-iphoneos/KeylaClone.app/PlugIns/KeylaKeyboard.appex/Info.plist"
+          plutil -p "$PLIST"
+          plutil -extract NSExtension.NSExtensionPointIdentifier raw "$PLIST" | grep -q "com.apple.keyboard-service"
+
       - name: Package unsigned .ipa
         working-directory: ios
         run: |
