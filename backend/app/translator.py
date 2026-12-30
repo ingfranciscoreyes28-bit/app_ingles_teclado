@@ -1,7 +1,7 @@
 import json
 import logging
 import re
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 import httpx
 
 from .config import settings
@@ -18,13 +18,11 @@ LANG_NAMES = {
     "it": "Italian",
 }
 
-# Cadena de respaldo gratuita: cada familia de modelo en Google AI Studio tiene su propia cuota RPM.
-# Si uno da 429 (rate limit), 503 o JSON invalido, salta al siguiente automaticamente sin mostrar error rojo.
-GEMINI_FALLBACK_MODELS = [
-    "gemini-flash-lite-latest",
-    "gemini-2.5-flash-lite",
-    "gemini-flash-latest",
-    "gemini-2.5-flash",
+# Cadena de modelos verificados con thinking minimo (respuestas rapidas ~0.6-1.5s sin timeouts)
+GEMINI_MODEL_CHAIN: List[Tuple[str, Optional[Dict[str, object]]]] = [
+    ("gemini-3.1-flash-lite", {"thinkingLevel": "MINIMAL"}),
+    ("gemini-flash-lite-latest", {"thinkingLevel": "MINIMAL"}),
+    ("gemini-flash-latest", {"thinkingLevel": "LOW"}),
 ]
 
 
@@ -32,20 +30,10 @@ def _build_prompt(text: str, source_lang: str, target_lang: str) -> str:
     src = LANG_NAMES.get(source_lang, source_lang)
     tgt = LANG_NAMES.get(target_lang, target_lang)
     return (
-        f"You are a fast, natural real-time chat translator from {src} to {tgt}.\n"
-        "Translate the user's message naturally for everyday messaging (WhatsApp/Instagram chat style).\n"
-        "Return ONLY valid JSON with this exact schema:\n"
-        "{\n"
-        '  "translated_text": "full natural translation",\n'
-        '  "words": [\n'
-        '    {"target": "word or short phrase from translated_text", "source": "matching word or meaning in source language"}\n'
-        "  ]\n"
-        "}\n"
-        "Rules:\n"
-        "- Keep 'words' in the exact order they appear in 'translated_text'.\n"
-        "- Every meaningful word or short phrasal verb in 'translated_text' must have an entry in 'words'.\n"
-        "- Do not include markdown fences or extra commentary.\n\n"
-        f"Message: {text}"
+        f"Translate this casual chat message from {src} to {tgt}.\n"
+        'Return ONLY JSON: {"translated_text":"...","words":[{"target":"word/phrase in translation","source":"matching meaning in source"}]}\n'
+        "Keep 'words' in exact order of 'translated_text'. No markdown.\n"
+        f"Text: {text}"
     )
 
 
@@ -87,13 +75,12 @@ def _parse_json_response(raw_text: str, original_text: str) -> Tuple[str, List[W
 
 class TranslatorService:
     def __init__(self) -> None:
-        self._client = httpx.AsyncClient(timeout=8.0)
+        self._client = httpx.AsyncClient(timeout=7.0)
 
     async def close(self) -> None:
         await self._client.aclose()
 
     async def translate(self, text: str, source_lang: str, target_lang: str) -> Tuple[str, List[WordPair]]:
-        # Si solo contiene emojis, numeros o signos sin letras, no gastar llamada a la API
         if not any(ch.isalpha() for ch in text):
             return text, [WordPair(source=text, target=text)]
 
@@ -107,36 +94,44 @@ class TranslatorService:
         if not settings.gemini_api_key:
             raise RuntimeError("GEMINI_API_KEY no esta configurada en el archivo .env")
 
-        # Primero intenta el modelo configurado, luego la cadena de respaldo
-        models_to_try = [settings.gemini_model]
-        for m in GEMINI_FALLBACK_MODELS:
-            if m not in models_to_try:
-                models_to_try.append(m)
-
-        last_error: Exception | None = None
-        for model_name in models_to_try:
+        last_error: Optional[Exception] = None
+        for model_name, thinking_cfg in GEMINI_MODEL_CHAIN:
             try:
-                return await self._call_gemini_model(model_name, text, source_lang, target_lang)
+                return await self._call_gemini_model(model_name, thinking_cfg, text, source_lang, target_lang)
             except Exception as exc:
                 last_error = exc
-                logger.warning("Modelo %s fallo (%s); probando respaldo...", model_name, exc)
+                logger.warning(
+                    "Modelo %s fallo (%s: %s); probando respaldo...",
+                    model_name,
+                    type(exc).__name__,
+                    exc,
+                )
                 continue
 
-        raise RuntimeError(f"Todos los modelos fallaron. Ultimo error: {last_error}")
+        raise RuntimeError(f"Todos los modelos fallaron. Ultimo error: {type(last_error).__name__}: {last_error}")
 
     async def _call_gemini_model(
-        self, model_name: str, text: str, source_lang: str, target_lang: str
+        self,
+        model_name: str,
+        thinking_cfg: Optional[Dict[str, object]],
+        text: str,
+        source_lang: str,
+        target_lang: str,
     ) -> Tuple[str, List[WordPair]]:
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model_name}:generateContent"
         )
+        gen_config: Dict[str, object] = {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        }
+        if thinking_cfg:
+            gen_config["thinkingConfig"] = thinking_cfg
+
         payload = {
             "contents": [{"parts": [{"text": _build_prompt(text, source_lang, target_lang)}]}],
-            "generationConfig": {
-                "temperature": 0.2,
-                "responseMimeType": "application/json",
-            },
+            "generationConfig": gen_config,
         }
         resp = await self._client.post(url, params={"key": settings.gemini_api_key}, json=payload)
         resp.raise_for_status()
@@ -157,7 +152,7 @@ class TranslatorService:
         }
         payload = {
             "model": settings.groq_model,
-            "temperature": 0.2,
+            "temperature": 0.1,
             "response_format": {"type": "json_object"},
             "messages": [{"role": "user", "content": _build_prompt(text, source_lang, target_lang)}],
         }
