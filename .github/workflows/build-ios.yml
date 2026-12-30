@@ -1,0 +1,77 @@
+name: Build Unsigned iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inject server URL and API token from Secrets
+        env:
+          SERVER_BASE_URL: ${{ secrets.SERVER_BASE_URL }}
+          APP_API_TOKEN: ${{ secrets.APP_API_TOKEN }}
+        run: |
+          if [ -n "$SERVER_BASE_URL" ] && [ -n "$APP_API_TOKEN" ]; then
+            cat > ios/Shared/AppConfig.swift <<EOF
+          import Foundation
+
+          enum AppConfig {
+              static let serverBaseURL: String = "${SERVER_BASE_URL}"
+              static let apiToken: String = "${APP_API_TOKEN}"
+          }
+          EOF
+            echo "AppConfig.swift inyectado correctamente desde GitHub Secrets."
+          else
+            echo "Aviso: SERVER_BASE_URL o APP_API_TOKEN no definidos en Secrets; usando valores de AppConfig.swift."
+          fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned Release app + keyboard extension
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project KeylaClone.xcodeproj \
+            -scheme KeylaClone \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
+
+      - name: Package unsigned .ipa
+        working-directory: ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/KeylaClone.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "No se encontro $APP_PATH"
+            exit 1
+          fi
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -q KeylaClone-unsigned.ipa Payload
+          ls -lh KeylaClone-unsigned.ipa
+
+      - name: Upload unsigned .ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeylaClone-unsigned-ipa
+          path: ios/KeylaClone-unsigned.ipa
+          retention-days: 14
