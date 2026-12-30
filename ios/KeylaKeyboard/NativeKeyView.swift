@@ -1,15 +1,21 @@
 import SwiftUI
 import UIKit
 
-/// Tecla de caracter con sensacion nativa de iPhone:
-/// - Respuesta inmediata al tocar
-/// - Burbuja flotante ampliada (key callout)
-/// - Menu de acentos al mantener presionado (á, é, í, ó, ú, ü, ñ, ¿, ¡) con seleccion deslizando el dedo
-/// - Sonido de clic nativo de iOS + haptico sutil
+enum KeyHorizontalEdge {
+    case leading
+    case center
+    case trailing
+}
+
+/// Tecla nativa de iPhone SIN deformacion ni tiritar:
+/// - Tamaño fijo estricto (42pt): las burbujas van en `.overlay(...)` para NUNCA alterar el layout ni empujar teclas vecinas.
+/// - Vibracion haptica instantanea en cada toque.
+/// - Menu de acentos al mantener presionado con alineacion inteligente segun borde izquierdo/derecho.
 struct NativeCharacterKey: View {
     let rawKey: String
     let displayKey: String
     let uppercased: Bool
+    let edge: KeyHorizontalEdge
     let palette: KeyboardPalette
     let onTap: (String) -> Void
     let onPressStateChange: (Bool) -> Void
@@ -23,66 +29,72 @@ struct NativeCharacterKey: View {
         KeyAccents.variants(for: rawKey, uppercased: uppercased)
     }
 
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            // Cuerpo de la tecla (exactamente estilo iPhone: radio 4.6pt + sombra inferior 1pt)
-            RoundedRectangle(cornerRadius: 4.6, style: .continuous)
-                .fill(isPressed ? palette.letterKeyPressed : palette.letterKeyBackground)
-                .shadow(color: palette.keyShadow, radius: 0, x: 0, y: 1)
-                .overlay(
-                    Text(displayKey)
-                        .font(.system(size: displayKey.count > 1 ? 16 : 22, weight: .regular))
-                        .foregroundStyle(palette.keyText)
-                        .minimumScaleFactor(0.7)
-                )
-                .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
+    private var popupAlignment: Alignment {
+        switch edge {
+        case .leading: return .bottomLeading
+        case .center: return .bottom
+        case .trailing: return .bottomTrailing
+        }
+    }
 
-            // Burbuja flotante nativa (o barra de acentos si mantuvo presionado)
-            if isPressed {
-                if showAccents && !accentVariants.isEmpty {
-                    accentPopupView
-                        .offset(y: -50)
-                        .transition(.opacity)
-                } else {
-                    calloutBubbleView
-                        .offset(y: -46)
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4.6, style: .continuous)
+            .fill(isPressed ? palette.letterKeyPressed : palette.letterKeyBackground)
+            .shadow(color: palette.keyShadow, radius: 0, x: 0, y: 1)
+            .overlay(
+                Text(displayKey)
+                    .font(.system(size: displayKey.count > 1 ? 16 : 22, weight: .regular))
+                    .foregroundStyle(palette.keyText)
+                    .minimumScaleFactor(0.7)
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 42)
+            // CRITICO: .overlay nunca modifica el tamaño de la tecla ni hace tiritar el teclado
+            .overlay(alignment: popupAlignment) {
+                if isPressed {
+                    if showAccents && !accentVariants.isEmpty {
+                        accentPopupView
+                            .offset(y: -50)
+                    } else {
+                        calloutBubbleView
+                            .offset(y: -48)
+                    }
                 }
             }
-        }
-        .zIndex(isPressed ? 100 : 1)
-        .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if !isPressed {
-                        isPressed = true
-                        onPressStateChange(true)
-                        UIDevice.current.playInputClick()
-                        startLongPressTimer()
+            .zIndex(isPressed ? 100 : 1)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isPressed {
+                            isPressed = true
+                            onPressStateChange(true)
+                            KeyboardHaptics.keyTap()
+                            startLongPressTimer()
+                        }
+                        if showAccents && !accentVariants.isEmpty {
+                            updateSelectedAccent(dragX: value.translation.width)
+                        }
                     }
-                    if showAccents && !accentVariants.isEmpty {
-                        updateSelectedAccent(dragX: value.translation.width)
+                    .onEnded { _ in
+                        longPressTask?.cancel()
+                        longPressTask = nil
+
+                        let output: String
+                        if showAccents && accentVariants.indices.contains(selectedAccentIndex) {
+                            output = accentVariants[selectedAccentIndex]
+                        } else {
+                            output = displayKey
+                        }
+
+                        isPressed = false
+                        showAccents = false
+                        selectedAccentIndex = 0
+                        onPressStateChange(false)
+
+                        onTap(output)
                     }
-                }
-                .onEnded { _ in
-                    longPressTask?.cancel()
-                    longPressTask = nil
-
-                    let output: String
-                    if showAccents && accentVariants.indices.contains(selectedAccentIndex) {
-                        output = accentVariants[selectedAccentIndex]
-                    } else {
-                        output = displayKey
-                    }
-
-                    isPressed = false
-                    showAccents = false
-                    selectedAccentIndex = 0
-                    onPressStateChange(false)
-
-                    onTap(output)
-                }
-        )
+            )
     }
 
     private var calloutBubbleView: some View {
@@ -90,11 +102,12 @@ struct NativeCharacterKey: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(palette.calloutBackground)
                 .shadow(color: .black.opacity(0.28), radius: 4, x: 0, y: 2)
-                .frame(width: 46, height: 52)
+                .frame(width: 44, height: 50)
             Text(displayKey)
-                .font(.system(size: 30, weight: .regular))
+                .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(palette.keyText)
         }
+        .fixedSize()
         .allowsHitTesting(false)
     }
 
@@ -126,12 +139,12 @@ struct NativeCharacterKey: View {
         longPressTask?.cancel()
         guard !accentVariants.isEmpty else { return }
         longPressTask = Task {
-            try? await Task.sleep(nanoseconds: 340_000_000) // 340ms igual que iOS
+            try? await Task.sleep(nanoseconds: 340_000_000)
             if !Task.isCancelled && isPressed {
                 await MainActor.run {
                     showAccents = true
-                    selectedAccentIndex = min(1, accentVariants.count - 1) // Resalta directo la vocal con tilde (á/é/í/ó/ú/ñ)
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    selectedAccentIndex = min(1, accentVariants.count - 1)
+                    KeyboardHaptics.strongTap()
                 }
             }
         }
@@ -144,14 +157,12 @@ struct NativeCharacterKey: View {
         let clamped = max(0, min(accentVariants.count - 1, baseIdx + delta))
         if clamped != selectedAccentIndex {
             selectedAccentIndex = clamped
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            KeyboardHaptics.keyTap()
         }
     }
 }
 
-/// Barra espaciadora nativa con Trackpad:
-/// - Toque normal: espacio (doble toque: ". ")
-/// - Mantener y deslizar izquierda/derecha: mueve el cursor caracter por caracter
+/// Barra espaciadora nativa con Trackpad y vibracion haptica.
 struct SpacebarTrackpadKey: View {
     let label: String
     let palette: KeyboardPalette
@@ -172,21 +183,23 @@ struct SpacebarTrackpadKey: View {
                     .font(.system(size: isTrackpadActive ? 13 : 15, weight: isTrackpadActive ? .semibold : .regular))
                     .foregroundStyle(isTrackpadActive ? Color.blue : palette.keyText)
             )
-            .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42)
+            .frame(maxWidth: .infinity)
+            .frame(height: 42)
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         if !isPressed {
                             isPressed = true
                             accumulatedDragX = 0
-                            UIDevice.current.playInputClick()
+                            KeyboardHaptics.keyTap()
                             trackpadTimer?.cancel()
                             trackpadTimer = Task {
                                 try? await Task.sleep(nanoseconds: 360_000_000)
                                 if !Task.isCancelled && isPressed {
                                     await MainActor.run {
                                         isTrackpadActive = true
-                                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                        KeyboardHaptics.strongTap()
                                     }
                                 }
                             }
@@ -199,7 +212,7 @@ struct SpacebarTrackpadKey: View {
                                 let steps = Int(delta / step)
                                 accumulatedDragX += CGFloat(steps) * step
                                 onMoveCursor(steps)
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                KeyboardHaptics.keyTap()
                             }
                         }
                     }
@@ -218,9 +231,7 @@ struct SpacebarTrackpadKey: View {
     }
 }
 
-/// Tecla de borrado inteligente estilo iPhone:
-/// - Toque: borra 1 caracter
-/// - Mantener: borra letra por letra y tras 1.2s acelera a borrado palabra por palabra
+/// Tecla de borrado inteligente estilo iPhone con vibracion haptica y borrado acelerado por palabra.
 struct SmartBackspaceKey: View {
     let palette: KeyboardPalette
     let onDeleteCharacter: () -> Void
@@ -239,12 +250,13 @@ struct SmartBackspaceKey: View {
                     .foregroundStyle(palette.keyText)
             )
             .frame(width: 44, height: 42)
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
                         guard !isPressed else { return }
                         isPressed = true
-                        UIDevice.current.playInputClick()
+                        KeyboardHaptics.specialTap()
                         onDeleteCharacter()
                         startRepeatDelete()
                     }
@@ -263,6 +275,7 @@ struct SmartBackspaceKey: View {
             var elapsedMs = 0
             while !Task.isCancelled && isPressed {
                 await MainActor.run {
+                    KeyboardHaptics.specialTap()
                     if elapsedMs >= 1200 {
                         onDeleteWord()
                     } else {

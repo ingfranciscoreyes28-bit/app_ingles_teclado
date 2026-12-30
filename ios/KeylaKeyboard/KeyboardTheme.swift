@@ -1,4 +1,36 @@
 import SwiftUI
+import UIKit
+
+/// Generador haptico persistente y pre-preparado para vibracion instantanea al escribir (como iPhone nativo).
+@MainActor
+enum KeyboardHaptics {
+    private static let light = UIImpactFeedbackGenerator(style: .light)
+    private static let medium = UIImpactFeedbackGenerator(style: .medium)
+    private static let soft = UIImpactFeedbackGenerator(style: .soft)
+
+    static func prepare() {
+        light.prepare()
+        medium.prepare()
+        soft.prepare()
+    }
+
+    static func keyTap() {
+        UIDevice.current.playInputClick()
+        light.impactOccurred(intensity: 0.75)
+        light.prepare()
+    }
+
+    static func specialTap() {
+        UIDevice.current.playInputClick()
+        soft.impactOccurred(intensity: 0.85)
+        soft.prepare()
+    }
+
+    static func strongTap() {
+        medium.impactOccurred(intensity: 0.9)
+        medium.prepare()
+    }
+}
 
 /// Paleta exacta del teclado nativo de iPhone (Modo Claro y Modo Oscuro).
 struct KeyboardPalette {
@@ -25,7 +57,7 @@ struct KeyboardPalette {
     var letterKeyPressed: Color {
         colorScheme == .dark
             ? Color(red: 0.50, green: 0.50, blue: 0.52)
-            : Color(red: 0.92, green: 0.93, blue: 0.95)
+            : Color(red: 0.90, green: 0.91, blue: 0.93)
     }
 
     var specialKeyBackground: Color {
@@ -34,13 +66,8 @@ struct KeyboardPalette {
             : Color(red: 0.675, green: 0.695, blue: 0.73)
     }
 
-    var activeModifierBackground: Color {
-        colorScheme == .dark ? Color.white : Color.white
-    }
-
-    var activeModifierForeground: Color {
-        colorScheme == .dark ? Color.black : Color.black
-    }
+    var activeModifierBackground: Color { Color.white }
+    var activeModifierForeground: Color { Color.black }
 
     var keyShadow: Color {
         colorScheme == .dark
@@ -92,10 +119,7 @@ enum KeyAccents {
 
     static func variants(for key: String, uppercased: Bool) -> [String] {
         guard let base = map[key.lowercased()] else { return [] }
-        if uppercased {
-            return base.map { $0.uppercased() }
-        }
-        return base
+        return uppercased ? base.map { $0.uppercased() } : base
     }
 }
 
@@ -106,26 +130,87 @@ struct EmojiCategory: Identifiable {
 }
 
 enum EmojiCatalog {
+    static let defaultFrequent: [String] = [
+        "😂","❤️","😍","🔥","😭","🙏","👍","🥰",
+        "😘","🥺","✨","💀","🤣","🙌","👀","💯",
+        "🫶","🥳","😊","😅","😎","🤔","👏","💪",
+        "🤗","🤭","😌","😜","❤️‍🔥","💕","🎉","☕",
+    ]
+
     static let categories: [EmojiCategory] = [
+        EmojiCategory(
+            id: "frequent",
+            icon: "🕒",
+            emojis: defaultFrequent
+        ),
         EmojiCategory(
             id: "faces",
             icon: "😀",
-            emojis: ["😀","😂","🤣","😊","😍","🥰","😘","😜","🤔","😎","🥳","😭","😅","🥺","😤","🤯","😴","🤗","😬","🙄","😌","🤭","🫡","🫶"]
+            emojis: [
+                "😀","😃","😄","😁","😆","😅","🤣","😂",
+                "🙂","🙃","😉","😊","😇","🥰","😍","🤩",
+                "😘","😋","😛","😜","🤪","😝","🤑","🤗",
+                "🤭","🤫","🤔","🫡","🤐","🤨","😐","😑",
+                "😶","😏","😒","🙄","😬","😌","😔","😪",
+                "😴","😷","🤒","🥵","🥶","🤯","🥳","😎",
+                "🤓","😕","😟","😮","😲","😳","🥺","😭",
+                "😤","😠","😡","🤬","😈","💀","💩","🤡",
+            ]
         ),
         EmojiCategory(
             id: "hands",
             icon: "👍",
-            emojis: ["👍","👎","👏","🙌","🙏","🤝","👌","✌️","🤞","💪","👋","🤙","👆","👇","👉","👈","👀","🧠","🔥","✨","💯","⚡","🎉","🎊"]
+            emojis: [
+                "👍","👎","👏","🙌","🫶","🙏","🤝","👌",
+                "🤌","✌️","🤞","🤟","🤘","🤙","👋","🤚",
+                "🖐️","✋","🖖","💪","🦾","✍️","🤳","💅",
+                "👀","👁️","🧠","🫀","🔥","✨","💯","⚡",
+            ]
         ),
         EmojiCategory(
             id: "hearts",
             icon: "❤️",
-            emojis: ["❤️","🧡","💛","💚","💙","💜","🖤","🤍","🩷","💔","❤️‍🔥","💕","💖","💘","💋","🌹","💐","☀️","🌙","⭐","🌈","🦋","🍀","☕"]
+            emojis: [
+                "❤️","🩷","🧡","💛","💚","💙","🩵","💜",
+                "🖤","🤍","🤎","💔","❤️‍🔥","❤️‍🩹","💕","💞",
+                "💓","💗","💖","💘","💝","💋","🌹","💐",
+                "🌸","🌻","☀️","🌙","⭐","🌈","🦋","🍀",
+            ]
         ),
         EmojiCategory(
             id: "life",
-            icon: "🚀",
-            emojis: ["🚀","✈️","🚗","🏠","📱","💻","🎧","🎵","📸","⚽","🏀","🎮","🍕","🍔","🌮","🍣","🍰","🍺","🍷","🎂","🎁","📌","✅","❌"]
+            icon: "🎉",
+            emojis: [
+                "🎉","🎊","🎈","🎁","🎂","🥂","🍻","☕",
+                "🍕","🍔","🌮","🍣","🍟","🍦","🍰","🍫",
+                "🚀","✈️","🚗","🏠","📱","💻","🎧","🎵",
+                "📸","⚽","🏀","🎮","📌","✅","❌","⚠️",
+            ]
         ),
     ]
+}
+
+/// Guarda localmente los emojis mas usados por el usuario dentro del teclado (sin necesitar App Groups).
+@MainActor
+final class FrequentEmojiStore: ObservableObject {
+    private static let storageKey = "keyla_frequent_emojis_v1"
+    @Published private(set) var emojis: [String]
+
+    init() {
+        if let saved = UserDefaults.standard.stringArray(forKey: Self.storageKey), !saved.isEmpty {
+            self.emojis = saved
+        } else {
+            self.emojis = EmojiCatalog.defaultFrequent
+        }
+    }
+
+    func recordUse(_ emoji: String) {
+        var list = emojis.filter { $0 != emoji }
+        list.insert(emoji, at: 0)
+        if list.count > 32 {
+            list = Array(list.prefix(32))
+        }
+        emojis = list
+        UserDefaults.standard.set(list, forKey: Self.storageKey)
+    }
 }

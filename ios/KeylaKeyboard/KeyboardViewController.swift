@@ -19,6 +19,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
 
+        KeyboardHaptics.prepare()
         viewModel.loadRemoteSettings()
         viewModel.updateReturnKey(type: textDocumentProxy.returnKeyType)
 
@@ -52,6 +53,10 @@ final class KeyboardViewController: UIInputViewController {
         )
 
         let host = UIHostingController(rootView: keyboardView)
+        if #available(iOS 16.0, *) {
+            // Evita que SwiftUI recalcule y haga tiritar la altura del teclado en cada pulsacion
+            host.sizingOptions = []
+        }
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
 
@@ -59,9 +64,9 @@ final class KeyboardViewController: UIInputViewController {
         view.addSubview(host.view)
         host.didMove(toParent: self)
 
-        // Altura fija (barra traduccion 36pt + barra sugerencias 30pt + 4 filas nativas 214pt)
+        // Altura estrictamente bloqueada a 288pt (barra 76pt + cuerpo 212pt)
         let height = view.heightAnchor.constraint(equalToConstant: 288)
-        height.priority = .defaultHigh
+        height.priority = UILayoutPriority(999)
         self.heightConstraint = height
 
         NSLayoutConstraint.activate([
@@ -72,6 +77,11 @@ final class KeyboardViewController: UIInputViewController {
             height,
         ])
         self.hostingController = host
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        KeyboardHaptics.prepare()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {

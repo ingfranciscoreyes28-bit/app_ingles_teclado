@@ -24,10 +24,12 @@ final class KeyboardViewModel: ObservableObject {
     @Published var shouldAutoCapitalize: Bool = true
     @Published var returnKeyLabel: String = "intro"
     @Published var returnKeyIsAccent: Bool = false
+    @Published var isSpeaking: Bool = false
 
     private let spellEngine = SpellCheckEngine()
     private let synthesizer = AVSpeechSynthesizer()
     private var debounceTask: Task<Void, Never>?
+    private var speakResetTask: Task<Void, Never>?
     private var lastTranslatedInput: String = ""
 
     /// Permite deshacer la ultima autocorreccion si el usuario toca borrar enseguida
@@ -192,14 +194,63 @@ final class KeyboardViewModel: ObservableObject {
         }
     }
 
+    /// Lee en voz alta la frase completa traducida (ej. en ingles) para practicar pronunciacion.
+    func speakFullTranslation() {
+        if synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
+            isSpeaking = false
+            speakResetTask?.cancel()
+            return
+        }
+
+        // En modo normal leemos translatedText (ej. ingles). En modo portapapeles leemos el texto original copiado en ingles.
+        let textToSpeak = isClipboardMode ? currentSourceText : translatedText
+        let trimmed = textToSpeak.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        speak(text: trimmed, langCode: targetLang)
+    }
+
     func speakSelectedWord() {
         guard let pair = selectedWord else { return }
         let wordToSpeak = isClipboardMode ? pair.source : pair.target
-        let utterance = AVSpeechUtterance(string: wordToSpeak)
-        utterance.voice = AVSpeechSynthesisVoice(language: targetLang == "en" ? "en-US" : "es-ES")
+        speak(text: wordToSpeak, langCode: targetLang)
+    }
+
+    private func speak(text: String, langCode: String) {
+        // Permite escuchar pronunciacion incluso con el interruptor de silencio activado y sin pausar musica
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .duckOthers])
+        try? session.setActive(true)
+
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: voiceIdentifier(for: langCode))
         utterance.rate = 0.48
         synthesizer.stopSpeaking(at: .immediate)
         synthesizer.speak(utterance)
+        isSpeaking = true
+
+        // Estima duracion para apagar el icono activo al terminar
+        speakResetTask?.cancel()
+        let estimatedSeconds = max(1.2, Double(text.count) * 0.085)
+        speakResetTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(estimatedSeconds * 1_000_000_000))
+            if !Task.isCancelled && !synthesizer.isSpeaking {
+                self.isSpeaking = false
+            }
+        }
+    }
+
+    private func voiceIdentifier(for code: String) -> String {
+        switch code.lowercased() {
+        case "en": return "en-US"
+        case "es": return "es-MX"
+        case "pt": return "pt-BR"
+        case "fr": return "fr-FR"
+        case "de": return "de-DE"
+        case "it": return "it-IT"
+        default: return "en-US"
+        }
     }
 
     func clearAfterReplace(insertedText: String) {
